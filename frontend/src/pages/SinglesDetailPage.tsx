@@ -46,10 +46,13 @@ export default function SinglesDetailPage() {
           </div>
         </div>
       </div>
-      {admin && searchBook !== null && open.length > 0 && (
-        <SearchDialog books={open} initial={open.some(b => b.id === searchBook) ? searchBook : open[0].id}
+      {admin && searchBook !== null && (() => {
+        // Vorhandenes Buch: nur dieses anbieten, sonst alle fehlenden zum Umschalten
+        const one = g.books.find(b => b.id === searchBook && b.state === 'owned')
+        const list = one ? [one] : open
+        return list.length > 0 && <SearchDialog books={list} initial={list.some(b => b.id === searchBook) ? searchBook : list[0].id}
           onClose={() => setSearchBook(null)} onStarted={reload} />
-      )}
+      })()}
       <ToReadKeys.Provider value={{ keys: new Set(toread.data ?? []), reload: toread.reload }}>
         {g.langs.map(l => {
           const books = g.books.filter(b => b.lang === l.lang)

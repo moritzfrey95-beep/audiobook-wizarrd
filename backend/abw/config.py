@@ -84,6 +84,7 @@ FIELDS: dict[str, Field] = {
     "TORRENT_SEED": Field("ABW_TORRENT_SEED", "bool", "0", "qbit"),
     # Reihenfolge der Quellen beim Suchen, Kennungen mit Komma; fehlende kommen in der Grundreihenfolge dahinter
     "SOURCE_ORDER": Field("ABW_SOURCE_ORDER", "keys", "", "sources"),
+    "SOURCES_OFF": Field("ABW_SOURCES_OFF", "keys", "", "sources"),  # von Hand ausgeschaltete Quellen der Hörbuchsuche, Zugang bleibt gespeichert
     "SEARCH_STOP_SCORE": Field("ABW_SEARCH_STOP_SCORE", "score", "60", "sources"),  # Suche von Hand hält ab dieser Punktzahl an
     "NTFY_URL": Field("NTFY_URL", "url", "", "notify"),
     "NTFY_TOPIC": Field("NTFY_TOPIC", "str", "", "notify"),

@@ -16,15 +16,17 @@ export function SourceOrderForm({ cfg, onSaved, saveLabel = t('Speichern'), bar,
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const custom = cfg.fields.SOURCE_ORDER?.source !== 'default' && !!cfg.fields.SOURCE_ORDER?.value
-  const dirty = list.map(s => s.key).join(',') !== saved || stop !== savedStop
+  const offOf = (l: typeof list) => l.filter(s => s.off).map(s => s.key).sort().join(',')
+  const [savedOff, setSavedOff] = useState(offOf(cfg.sources))
+  const dirty = list.map(s => s.key).join(',') !== saved || offOf(list) !== savedOff || stop !== savedStop
   const move = (i: number, by: number) => setList(l => {
     const n = [...l]; [n[i], n[i + by]] = [n[i + by], n[i]]; return n
   })
   const store = async (value: string | null) => {
     setBusy(true); setMsg(null)
     try {
-      const c = await api<CfgView>('/config', { method: 'PUT', body: JSON.stringify({ values: { SOURCE_ORDER: value, SEARCH_STOP_SCORE: stop } }) })
-      setList(c.sources); setSaved(c.sources.map(s => s.key).join(',')); setSavedStop(stop)
+      const c = await api<CfgView>('/config', { method: 'PUT', body: JSON.stringify({ values: { SOURCE_ORDER: value, SOURCES_OFF: offOf(list) || null, SEARCH_STOP_SCORE: stop } }) })
+      setList(c.sources); setSaved(c.sources.map(s => s.key).join(',')); setSavedOff(offOf(c.sources)); setSavedStop(stop)
       setMsg(bar ? null : { ok: true, text: t('Gespeichert') }); onSaved(c)
       if (bar) savedHint()
     } catch (e) { setMsg({ ok: false, text: (e as Error).message }) } finally { setBusy(false) }
@@ -37,7 +39,11 @@ export function SourceOrderForm({ cfg, onSaved, saveLabel = t('Speichern'), bar,
         {list.map((s, i) => (
           <li key={s.key} className="flex min-h-11 items-center gap-3 rounded-lg border border-line bg-bg px-3 text-sm">
             <span className="w-5 text-right font-semibold tabular-nums text-muted">{i + 1}</span>
-            <span className="flex-1 font-semibold">{s.name}{!s.active && <span className="ml-2 text-xs font-normal text-muted">{t('nicht eingerichtet')}</span>}</span>
+            <span className="flex-1 font-semibold">{s.name}{!s.active && !s.off && <span className="ml-2 text-xs font-normal text-muted">{t('nicht eingerichtet')}</span>}</span>
+            <label className="flex min-h-9 items-center gap-2 text-xs text-muted">
+              <input type="checkbox" checked={!s.off} onChange={e => setList(l => l.map(x => x.key === s.key ? { ...x, off: !e.target.checked } : x))} aria-label={t('{{v0}} durchsuchen', { v0: s.name })} className="h-4 w-4 accent-[var(--accent)]" />
+              {s.off ? t('aus') : t('an')}
+            </label>
             <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t('{{v0}} nach oben', { v0: s.name })}
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-surface-2 disabled:opacity-30"><ArrowUp size={16} aria-hidden /></button>
             <button type="button" onClick={() => move(i, 1)} disabled={i === list.length - 1} aria-label={t('{{v0}} nach unten', { v0: s.name })}
@@ -58,7 +64,7 @@ export function SourceOrderForm({ cfg, onSaved, saveLabel = t('Speichern'), bar,
         {!bar && msg && <span role="status" className={`text-sm ${msg.ok ? 'text-muted' : 'text-bad'}`}>{msg.text}</span>}
       </div>
       {bar && <SaveBar dirty={dirty} busy={busy} msg={msg} disabled={!stopOk} onSave={() => store(list.map(s => s.key).join(','))}
-        onReset={() => { setList(l => saved.split(',').map(k => l.find(x => x.key === k)).filter((x): x is typeof l[number] => !!x)); setStop(savedStop); setMsg(null) }} />}
+        onReset={() => { setList(l => saved.split(',').map(k => l.find(x => x.key === k)).filter((x): x is typeof l[number] => !!x).map(x => ({ ...x, off: savedOff.split(',').includes(x.key) }))); setStop(savedStop); setMsg(null) }} />}
     </div>
   )
 }

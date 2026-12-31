@@ -1387,5 +1387,6 @@
  "Durch andere Lesung ersetzt: {0}": "Replaced by a different reading: {0}",
  "{0} antwortet nicht mit der gewünschten Seite": "{0} does not return the requested page",
  "Andere Lesung von {0}. Beim Ersetzen übernimmt ABW Sprecher und Audible-Nummer.": "Different reading by {0}. When you replace the book, ABW takes over the narrator and Audible number.",
- "Lesung": "Reading"
+ "Lesung": "Reading",
+ "Dieses Buch wird gerade umgewandelt": "This book is being converted"
 }

@@ -31,7 +31,8 @@ def library_keep_days() -> int:
 
 
 def roots() -> list[Path]:
-    return [config.USENET_COMPLETE_ROOT, config.TORRENT_COMPLETE_ROOT, config.MANUAL_STAGING_ROOT] + [s.root for s in plugins.sources()]
+    # Mehrere Erweiterungen können denselben Ordner nutzen: jeden nur einmal, sonst zählt und löscht ABW alles doppelt
+    return list(dict.fromkeys([config.USENET_COMPLETE_ROOT, config.TORRENT_COMPLETE_ROOT, config.MANUAL_STAGING_ROOT] + [s.root for s in plugins.sources()]))
 
 
 def _root_name(root: Path) -> str:
@@ -131,7 +132,10 @@ def purge(older_than_days: int) -> dict:
     for item in trash():
         if item["day"] > limit or not (item["marker"].startswith("abw-") or item["entry"]):
             continue
-        shutil.rmtree(Path(item["base"]) / item["day"] / item["marker"])
+        try:
+            shutil.rmtree(Path(item["base"]) / item["day"] / item["marker"])
+        except FileNotFoundError:  # inzwischen von Hand oder durch einen anderen Lauf gelöscht
+            continue
         removed += 1
         size += item["bytes"]
     for base, _ in _bases():

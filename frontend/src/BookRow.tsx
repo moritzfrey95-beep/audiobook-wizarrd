@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Link, useSearchParams } from 'react-router-dom'
 import { BookCheck, BookX, CalendarClock, Check, ChevronDown, ChevronUp, CircleCheck, ExternalLink, Eye, EyeOff, FileAudio, Loader2, Mic, Play, Search, Star, WandSparkles, Trash2 } from 'lucide-react'
 import { PinRow } from './player/offline'
-import { api, fmtDate, fmtRuntime, useData, type Book, type CanMark, type Lang } from './api'
+import { api, fmtDate, fmtNum, fmtRuntime, useData, type Book, type CanMark, type Lang } from './api'
 import { Badge, Cover, ask, rowBtn, tell } from './ui'
 import { EbookControl } from './EbookControl'
 import { VersionDialog } from './Versions'
@@ -219,6 +219,19 @@ function BookSheet({ b, absUrl, lang, canMark, onSearch, onChange, title, note, 
     if (!await ask(t('«{{v0}}» aus ABW entfernen? Es wird nicht mehr gesucht. Du kannst es jederzeit wieder hinzufügen.', { v0: b.title }), t('Entfernen'))) return
     await run(async () => { await api(`/books/${b.id}`, { method: 'DELETE' }); onClose() })
   }
+  // Vorhandenes Buch: Ordner in den Papierkorb der Bibliothek, vorher zeigen, was betroffen ist
+  const toTrash = async (ignore: boolean) => {
+    setBusy(true)
+    try {
+      const p = await api<{ title: string; folder: string; size: number | null; problems: string[] }>(`/books/${b.id}/trash-plan`)
+      if (p.problems.length) { await tell(t('Entfernen nicht möglich: {{v0}}', { v0: p.problems.join('; ') })); return }
+      const after = note !== undefined ? t('Das Buch verschwindet aus ABW.') : ignore ? t('Der Band wird danach ignoriert.') : t('Der Band gilt danach als fehlend und wird gesucht, wenn die Automatik der Serie an ist.')
+      if (!await ask(t('«{{v0}}» entfernen?\n\nDer Ordner {{v1}} ({{v2}} MB) kommt samt E-Book in den Papierkorb der Bibliothek, der Eintrag in Audiobookshelf wird ausgetragen.', { v0: p.title, v1: p.folder, v2: fmtNum(Math.round((p.size ?? 0) / 1e6)) }) + '\n\n' + after, t('Entfernen'))) return
+      const r = await api<{ abs_failed: number }>(`/books/${b.id}/trash`, { method: 'POST', body: JSON.stringify({ ignore }) })
+      onChange(); onClose()
+      if (r.abs_failed) await tell(t('In Audiobookshelf nicht ausgetragen: {{v0}}. Dort bleiben sie als fehlend stehen.', { v0: r.abs_failed }))
+    } catch (e) { await tell((e as Error).message) } finally { setBusy(false) }
+  }
   const sub = 'block text-[0.8125rem] text-muted'
   return (
     <Sheet wide title={b.sequence ? t('Band {{v0}}', { v0: b.sequence }) : note !== undefined ? t('Einzelbuch') : t('Ohne Bandnummer')} onClose={onClose}>
@@ -297,6 +310,21 @@ function BookSheet({ b, absUrl, lang, canMark, onSearch, onChange, title, note, 
           <button type="button" disabled={busy} className={rowBtn} onClick={() => run(() => setIgnored(b))}>
             {b.state === 'ignored' ? <Eye size={20} aria-hidden className="shrink-0" /> : <EyeOff size={20} aria-hidden className="shrink-0" />}
             <span>{b.state === 'ignored' ? t('Nicht mehr ignorieren') : t('Ignorieren')}<span className={sub}>{b.state === 'ignored' ? t('Zählt wieder als fehlend und wird gesucht') : t('Zählt nicht mehr als fehlend und wird nicht gesucht, z. B. für Zwischenbände oder Ableger')}</span></span>
+          </button>
+        )}
+        {admin && owned && !b.download && (
+          <button type="button" className={rowBtn} onClick={() => { onClose(); onSearch(b.id) }}>
+            <Search size={20} aria-hidden className="shrink-0" /><span>{t('Andere Fassung suchen')}<span className={sub}>{t('Ersetzt wird erst, wenn du unter «Prüfen» zustimmst')}</span></span>
+          </button>
+        )}
+        {admin && owned && !b.download && (
+          <button type="button" disabled={busy} className={rowBtn} style={{ color: 'var(--bad)' }} onClick={() => toTrash(false)}>
+            <Trash2 size={20} aria-hidden className="shrink-0" /><span>{t('Aus der Bibliothek entfernen')}<span className={sub}>{note !== undefined ? t('Ordner in den Papierkorb') : t('Ordner in den Papierkorb, der Band gilt wieder als fehlend')}</span></span>
+          </button>
+        )}
+        {admin && owned && !b.download && note === undefined && b.asin && (
+          <button type="button" disabled={busy} className={rowBtn} style={{ color: 'var(--bad)' }} onClick={() => toTrash(true)}>
+            <EyeOff size={20} aria-hidden className="shrink-0" /><span>{t('Entfernen und ignorieren')}<span className={sub}>{t('Ordner in den Papierkorb, der Band wird nicht mehr gesucht')}</span></span>
           </button>
         )}
         {owned && b.abs_item_id && listen && <PinRow bookId={b.id} className={rowBtn} />}

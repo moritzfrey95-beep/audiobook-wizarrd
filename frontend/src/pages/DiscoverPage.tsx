@@ -13,7 +13,7 @@ import { locale, t } from '../i18n'
 interface Item {
   asin: string; lang: string; title: string; author: string; narrator: string; series: string | null; sequence: string | null
   release_date: string | null; runtime_min: number | null; cover_url: string | null; rating: number | null; ratings: number | null
-  in_library: boolean; series_id: number | null; watched: boolean; present?: boolean; heard?: boolean
+  in_library: boolean; other_version?: boolean; series_id: number | null; watched: boolean; present?: boolean; heard?: boolean
   fit_genres?: string[]; fits?: boolean; because?: string[]; because_complete?: string[]; matches?: number
   peer?: boolean; author_known?: boolean; narrator_known?: string[]
   tags?: string[]; fit_tags?: string[]; series_books?: number | null; series_min?: number | null; explore?: boolean
@@ -33,6 +33,11 @@ const known = (i: Item) => i.in_library || !!i.present
 interface Hide { known: boolean; heard: boolean; toread: boolean; minRating: number; byRating: boolean }
 type HideProps = { hide: Hide; setHide: (v: Hide) => void }
 const HIDE: Hide = { known: false, heard: true, toread: true, minRating: 0, byRating: false }
+/** Die Auswahl bleibt auf diesem Gerät gespeichert. */
+const HIDE_KEY = 'abw-discover-hide'
+const savedHide = (): Hide => {
+  try { return { ...HIDE, ...JSON.parse(localStorage.getItem(HIDE_KEY) ?? '{}') } } catch { return HIDE }
+}
 const visible = (hide: Hide, listed: Set<string>) => (i: Item) =>
   !(hide.known && known(i)) && !(hide.heard && i.heard) && !(hide.toread && listed.has(i.asin))
   && (!hide.minRating || (i.rating ?? 0) >= hide.minRating)
@@ -106,7 +111,7 @@ function ItemCard({ i, asSeries = false, sample = false }: { i: Item; asSeries?:
         <Cover src={i.cover_url} alt={i.title} />
         {(known(i) || i.heard) && (
           <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-black/80 px-2.5 py-1 text-xs font-semibold" style={{ color: 'var(--ok)' }}>
-            <CheckCircle2 size={13} aria-hidden />{i.heard ? t('Gehört') : i.in_library ? t('Im Bestand') : t('Schon in ABW')}
+            <CheckCircle2 size={13} aria-hidden />{i.heard ? t('Gehört') : i.other_version ? t('Im Bestand, andere Fassung') : i.in_library ? t('Im Bestand') : t('Schon in ABW')}
           </span>
         )}
         {i.explore && !(known(i) || i.heard) && (
@@ -410,7 +415,11 @@ export default function DiscoverPage({ tab }: { tab: Tab }) {
   const [query, setQuery] = useState(() => (params.get('q') ?? '').trim())
   const [lang, setLang] = useState<Lang>('all')
   const langs = useLangs()
-  const [hide, setHide] = useState<Hide>(HIDE)
+  const [hide, keepHide] = useState<Hide>(savedHide)
+  const setHide = (v: Hide) => {
+    keepHide(v)
+    try { localStorage.setItem(HIDE_KEY, JSON.stringify(v)) } catch { /* privat: nur für diese Sitzung */ }
+  }
   const [mine, setMine] = useState(true)
   const active = [lang !== 'all', hide.known, !hide.heard, !hide.toread, hide.minRating > 0, hide.byRating, tab === 'top' && !mine].filter(Boolean).length
   const resetFilters = () => { setLang('all'); setHide(HIDE); setMine(true) }

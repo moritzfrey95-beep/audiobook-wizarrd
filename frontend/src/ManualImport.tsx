@@ -310,9 +310,11 @@ export function ManualImport() {
   const { data, error, reload } = useData<Overview>(`/manual${refresh ? '?refresh=true' : ''}`, 10000)
   if (error && !data) return <p className="text-sm">{error}</p>
   if (!data) return <div className="skeleton h-64 rounded-2xl" />
-  const twins = data.items.filter(it => it.twin && !it.job && !assign.has(it.path))
-  const known = data.items.filter(it => !twins.includes(it) && (it.suggestions.length > 0 || it.job))
-  const unknown = data.items.filter(it => !twins.includes(it) && !known.includes(it))
+  // Ein E-Book lässt sich erst zuordnen, wenn sein Hörbuch da ist: Hörbücher zuerst, E-Books danach nach Name
+  const items = [...data.items].sort((a, b) => Number(a.kind === 'ebook') - Number(b.kind === 'ebook') || (a.kind === 'ebook' ? a.name.localeCompare(b.name) : 0))
+  const twins = items.filter(it => it.twin && !it.job && !assign.has(it.path))
+  const known = items.filter(it => !twins.includes(it) && (it.suggestions.length > 0 || it.job))
+  const unknown = items.filter(it => !twins.includes(it) && !known.includes(it))
   const group = (title: string, text: string, items: Item[]) => items.length > 0 && (
     <section className="flex flex-col gap-3">
       <div>

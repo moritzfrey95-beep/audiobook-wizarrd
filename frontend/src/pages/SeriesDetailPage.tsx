@@ -457,10 +457,13 @@ function SeriesDetailView({ id }: { id: string }) {
       </main>
       {manage && e && <ManageSheet s={s} e={e} open={open} onClose={() => setManage(false)} onAuto={startAuto} onGuided={() => setSearchBook((here[0] ?? open[0]).id)} onVersions={showVersions} onRemove={() => setRemoving(true)} reload={reload} />}
       {admin && removing && <RemoveSeries sid={s.id} name={s.name} onClose={() => setRemoving(false)} onDone={gone => { setRemoving(false); if (gone) navigate('/'); else reload() }} />}
-      {admin && searchBook !== null && open.length > 0 && (
-        <SearchDialog books={open} initial={open.some(b => b.id === searchBook) ? searchBook : open[0].id}
+      {admin && searchBook !== null && (() => {
+        // Vorhandenes Buch: nur dieses anbieten, sonst alle fehlenden zum Umschalten
+        const one = s.editions.flatMap(x => x.books ?? []).find(b => b?.id === searchBook && b.state === 'owned')
+        const list = one ? [one] : open
+        return list.length > 0 && <SearchDialog books={list} initial={list.some(b => b.id === searchBook) ? searchBook : list[0].id}
           onClose={() => setSearchBook(null)} onStarted={reload} />
-      )}
+      })()}
     </ToReadKeys.Provider>
   )
 }

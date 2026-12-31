@@ -222,7 +222,7 @@ export function SearchDialog({ books, initial, onClose, onStarted, kind = 'audio
   const start = (r: Result, retry = false) => {
     const title = books.find(b => b.id === bookId)?.title ?? r.title
     setAway(true)
-    api(`/books/${bookId}/${base}grab`, { method: 'POST', body: JSON.stringify({ ...r, retry }) })
+    api(`/books/${bookId}/${base}grab`, { method: 'POST', body: JSON.stringify({ ...r, retry, replace: kind === 'audio' && books.find(b => b.id === bookId)?.state === 'owned' }) })
       .then(() => { onStarted(); onClose() })
       .catch(async e => {
         const msg = t('«{{v0}}» liess sich nicht starten: {{v1}}', { v0: title, v1: (e as Error).message })

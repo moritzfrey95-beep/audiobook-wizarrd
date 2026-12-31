@@ -54,7 +54,7 @@ export function ReportsCard() {
           ))}
         </ul>
       )}
-      {pick && <SearchDialog books={[{ id: pick.book_id, title: pick.title, sequence: pick.sequence } as Book]} initial={pick.book_id} onClose={() => setPick(null)} onStarted={reload} />}
+      {pick && <SearchDialog books={[{ id: pick.book_id, title: pick.title, sequence: pick.sequence, state: 'owned' } as Book]} initial={pick.book_id} onClose={() => setPick(null)} onStarted={reload} />}
     </Card>
   )
 }

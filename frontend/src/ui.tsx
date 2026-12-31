@@ -312,5 +312,7 @@ function Choices({ a }: { a: Ask }) {
 /** Autorenname, mit Link auf die Autorenseite, solange «Autoren» eingeschaltet ist. */
 export function AuthorLink({ to, name, className }: { to: string; name: string; className?: string }) {
   const authors = useFeature('authors')
-  return authors ? <Link to={`/autor/${to}`} className={className}>{name}</Link> : <span className={className}>{name}</span>
+  // Autorenseiten ausgeschaltet: dann auch nicht wie ein Link aussehen
+  return authors ? <Link to={`/autor/${to}`} className={className}>{name}</Link>
+    : <span className={className?.split(' ').filter(c => !c.startsWith('hover:')).join(' ')}>{name}</span>
 }

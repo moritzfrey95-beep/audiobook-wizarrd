@@ -42,7 +42,7 @@ export const ENTRIES: Entry[] = [
   { label: t('Newznab-Indexer'), place: 'laden', anchor: 'quellen', words: t('usenet indexer'), keys: ['NEWZNAB_INDEXERS'] },
   { label: t('Usenet-Download'), place: 'laden', anchor: 'quellen', words: t('sabnzbd nzbget'), keys: ['USENET_CLIENT', 'SAB_URL', 'SABNZBD_API_KEY', 'NZBGET_USERNAME', 'NZBGET_PASSWORD', 'SAB_CATEGORY', 'USENET_COMPLETE_ROOT'] },
   { label: t('Torrent-Download'), place: 'laden', anchor: 'quellen', words: t('qbittorrent transmission deluge real-debrid torbox seeden'), keys: ['TORRENT_CLIENT', 'QBIT_URL', 'QBIT_USERNAME', 'QBIT_PASSWORD', 'QBIT_SAVE_ROOT', 'QBIT_CATEGORY', 'DEBRID_API_KEY', 'TORRENT_COMPLETE_ROOT', 'TORRENT_SEED'] },
-  { label: t('Reihenfolge der Quellen'), place: 'laden', anchor: 'quellen', words: t('stopp punkte quellen'), keys: ['SOURCE_ORDER', 'SEARCH_STOP_SCORE'] },
+  { label: t('Reihenfolge der Quellen'), place: 'laden', anchor: 'quellen', words: t('stopp punkte quellen'), keys: ['SOURCE_ORDER', 'SOURCES_OFF', 'SEARCH_STOP_SCORE'] },
   { label: t('Neue Releases abgleichen'), place: 'laden', anchor: 'rss', words: t('rss neueste releases indexer kontingent'), keys: ['rss_mode'] },
   { label: t('Sicherheitsprüfung'), place: 'laden', anchor: 'sicherheit', words: t('exe virus archiv fake sicherheit'), keys: ['preflight_mode'] },
   { label: t('Qualitäts-Upgrade'), place: 'laden', anchor: 'upgrade', words: t('kbit bitrate schwelle tonqualität'), keys: ['auto_upgrade', 'upgrade_kbps'] },

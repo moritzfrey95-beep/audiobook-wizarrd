@@ -9,7 +9,7 @@ import { SourceOrderForm } from './SourceOrder'
 import { PlacementRules } from './PlacementRules'
 
 export interface CfgField { name: string; kind: string; group: string; source: 'db' | 'env' | 'default'; value: string; set?: boolean }
-export interface CfgView { fields: Record<string, CfgField>; langs: Lang[]; speech: boolean; plugins: string[]; sources: { key: string; name: string; active: boolean }[] }
+export interface CfgView { fields: Record<string, CfgField>; langs: Lang[]; speech: boolean; plugins: string[]; sources: { key: string; name: string; active: boolean; off: boolean }[] }
 interface Library { id: string; name: string; folders: string[] }
 interface TestResult { ok: boolean; text: string; libraries?: Library[]; indexers?: Indexer[] }
 

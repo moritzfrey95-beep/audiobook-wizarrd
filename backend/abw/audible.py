@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 import httpx
 
 from . import abs as abs_mod
-from . import config, db, langs
+from . import config, db, langs, titles
 
 GROUPS = "product_attrs,contributors,series,media,rating"
 _http = httpx.Client(timeout=30, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) abw"})
@@ -91,7 +91,7 @@ ASIN_OK = re.compile(r"^[A-Z0-9]{10}$")  # Bestand trägt teils Platzhalter wie 
 def _title_keys(title: str | None) -> set[str]:
     """Vergleichsschlüssel eines Titels ohne Zusätze in Klammern: ganz und, bei «Reihe: Titel», der hintere Teil."""
     t = re.sub(r"[\[(][^\])]*[\])]", " ", title or "")
-    return {k for k in (db.norm(t), db.norm(t.split(":")[-1])) if len(k) > 3}
+    return {k for k in (db.norm(t), db.norm(t.split(":")[-1]), db.norm(titles.bare(title))) if len(k) > 3}
 
 
 def lookup_book(lang: str, title: str, author: str | None) -> dict | None:
@@ -100,6 +100,7 @@ def lookup_book(lang: str, title: str, author: str | None) -> dict | None:
     keys, who = _title_keys(title), db.norm(abs_mod.primary_author(author))
     if not keys:
         return None
+    title = titles.bare(title) or title
     q = {"title": title, "author": abs_mod.primary_author(author)} if author else {"title": title}
     d = _get(lang, "/1.0/catalog/products", **q, num_results=10, response_groups="series,product_attrs,contributors,media")
     for p in d.get("products") or []:
@@ -133,15 +134,20 @@ def find_series_asin(lang: str, name: str, books: list) -> tuple[str | None, str
         return None
 
     real = [b for b in books if b["asin"] and ASIN_OK.match(b["asin"])]
+    empty = []
     for b in real[:6]:
-        p = _get(lang, f"/1.0/catalog/products/{b['asin']}", response_groups="series").get("product", {})
-        known = known or bool(p)
+        p = _get(lang, f"/1.0/catalog/products/{b['asin']}", response_groups="series,product_attrs").get("product", {})
+        # Zu Nummern aus einem anderen Store liefert Audible eine leere Hülle ohne Titel und Serie: das sagt nichts
+        if not (p.get("title") or "series" in p):
+            empty.append(b)
+            continue
+        known = True
         if hit := consider(p.get("series")):
             return hit, None
     if best:
         return best[1], None
-    # Platzhalter statt ASIN: über Titel und Autor suchen (höchstens drei Bücher, damit grosse Ordner nicht ausufern)
-    for b in [b for b in books if b not in real][:3]:
+    # Platzhalter statt ASIN oder leere Hülle: über Titel und Autor suchen (höchstens drei Bücher, damit grosse Ordner nicht ausufern)
+    for b in ([b for b in books if b not in real] + empty)[:3]:
         p = lookup_book(lang, b["title"], b["author"])
         known = known or bool(p)
         if hit := consider((p or {}).get("series")):

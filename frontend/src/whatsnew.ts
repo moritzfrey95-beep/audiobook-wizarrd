@@ -9,6 +9,14 @@ export interface NewsRelease { version?: string; app?: string; items: NewsItem[]
  *  Als Funktion, damit die Texte in der gerade gewählten Sprache kommen. */
 export function releases(): NewsRelease[] {
   return [
+    { version: '0.40.0', items: [
+      { text: t('Vorhandene Bücher: «Andere Fassung suchen» im Blatt des Buchs zeigt alle Treffer. Ersetzt wird erst nach deiner Zustimmung unter «Prüfen».'), admin: true },
+      { text: t('Einzelne Bücher lassen sich aus der Bibliothek entfernen. Der Ordner kommt in den Papierkorb, ein Band gilt danach als fehlend oder wird ignoriert.'), admin: true },
+      { text: t('Jede Quelle lässt sich unter «Reihenfolge der Quellen» ausschalten, ohne die Zugangsdaten zu löschen.'), admin: true },
+      { text: t('«Fehlend» zeigt auch hinzugefügte Bücher ohne Serie. Ignorierte Einzelbücher zählen nicht mehr mit.') },
+      { text: t('«Entdecken»: Mehr vorhandene Bücher werden als solche erkannt, und der Filter merkt sich deine Auswahl.') },
+      { text: t('Serien werden auch gefunden, wenn Audible zu den Nummern der Bücher keine Angaben liefert.'), admin: true },
+    ] },
     { app: '2.26', items: [
       { text: t('Fehlermeldungen der App erscheinen auf Englisch und Französisch nicht mehr teilweise auf Deutsch.') },
     ] },

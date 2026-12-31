@@ -36,14 +36,16 @@ def _kept_reasons(c, owned: list[dict], ids: set[int]) -> dict[int, str]:
     """Bände, deren Ordner liegen bleiben muss: ein Buch, das nicht entfernt wird, liegt im selben Ordner oder darin."""
     others = [dict(r) for r in c.execute("SELECT id, lang, title, rel_path, abs_item_id FROM book WHERE owned=1 AND rel_path IS NOT NULL")
               if r["id"] not in ids]
-    taken = [(o, p) for o in others if (p := _folder(o)) is not None]
+    # Nur Pfade vergleichen: jeden der oft Tausenden Ordner auf dem Datenträger aufzulösen dauert über ein Netzlaufwerk lange
+    taken = [(o, f"{libraries.root(o) / o['rel_path']}/") for o in others]
     out = {}
     for b in owned:
         path = _folder(b)
         if path is None:
             out[b["id"]] = "Ordner unbekannt"
             continue
-        hit = next((o for o, p in taken if p == path or p.is_relative_to(path) or path.is_relative_to(p)), None)
+        own = f"{path}/"
+        hit = next((o for o, p in taken if p.startswith(own) or own.startswith(p)), None)
         if hit:
             out[b["id"]] = f"Im selben Ordner liegt «{hit['title']}»"
     return out
@@ -96,6 +98,19 @@ def _move(b) -> None:
     os.rename(path, bin_dir)
 
 
+def _drop_items(items: list[str]) -> int:
+    """Einträge in Audiobookshelf austragen (ohne Dateien). Liefert, wie viele nicht gingen."""
+    failed = 0
+    if items:
+        try:
+            with abs_mod._client() as http:
+                for item in items:
+                    failed += http.delete(f"/api/items/{item}").status_code not in (200, 404)
+        except Exception:  # noqa: BLE001 - die Ordner sind schon verschoben, ABW räumt trotzdem auf
+            failed = len(items)
+    return failed
+
+
 def remove(sid: int, langs: list[str] | None = None) -> dict:
     p = plan(sid, langs)
     if p["problems"]:
@@ -116,15 +131,7 @@ def remove(sid: int, langs: list[str] | None = None) -> dict:
         if b["abs_item_id"]:
             gone_items.append(b["abs_item_id"])
     # Erst austragen, dann aus ABW entfernen: sonst holt der nächste Abgleich die Bücher zurück
-    abs_failed = 0
-    if gone_items:
-        try:
-            with abs_mod._client() as http:
-                for item in gone_items:
-                    r = http.delete(f"/api/items/{item}")
-                    abs_failed += r.status_code not in (200, 404)
-        except Exception:  # noqa: BLE001 - die Ordner sind schon verschoben, ABW räumt trotzdem auf
-            abs_failed = len(gone_items)
+    abs_failed = _drop_items(gone_items)
     _forget(sid, p, set(kept))
     return {"ok": True, "moved": moved, "abs_failed": abs_failed,
             "kept": [{"title": b["title"], "reason": kept[b["id"]]} for b in p["books"] if b["id"] in kept]}
@@ -162,3 +169,63 @@ def _forget(sid: int, p: dict, kept: set[int]) -> None:
     except Exception:
         c.execute("ROLLBACK")
         raise
+
+
+def book_plan(book_id: int) -> dict:
+    """Ein einzelnes vorhandenes Buch entfernen: was geschähe? Ändert nichts."""
+    c = db.conn()
+    b = c.execute("SELECT b.*, e.audible_asin series_asin FROM book b LEFT JOIN edition e ON e.id=b.edition_id WHERE b.id=? AND b.owned=1", (book_id,)).fetchone()
+    if not b:
+        raise LookupError("Buch nicht gefunden")
+    b = dict(b)
+    problems = []
+    if c.execute(f"SELECT 1 FROM download WHERE book_id=? AND state IN ({_marks(BUSY)})", (book_id, *BUSY)).fetchone():
+        problems.append("Für dieses Buch läuft gerade ein Download")
+    if convert.progress_now.get("book_id") == book_id:
+        problems.append("Dieses Buch wird gerade umgewandelt")
+    if not config.IMPORT_ENABLED:
+        problems.append("Die Ablage ist nicht freigeschaltet, ABW darf keine Ordner verschieben")
+    if why := _kept_reasons(c, [b], {book_id}).get(book_id):
+        problems.append(why)
+    # Nur was Audible in dieser Serie führt, lässt sich danach als fehlend zeigen oder ignorieren
+    return {"book": b, "title": b["title"], "folder": b["rel_path"], "size": b["size"], "problems": problems,
+            "volume": bool(b["edition_id"] and b["series_asin"] and b["asin"])}
+
+
+def remove_book(book_id: int, ignore: bool = False) -> dict:
+    """Ordner in den Papierkorb, in Audiobookshelf austragen. Ein Band einer Serie gilt danach als fehlend oder ignoriert,
+    ein Einzelbuch verschwindet aus ABW."""
+    p = book_plan(book_id)
+    if p["problems"]:
+        raise ValueError("; ".join(p["problems"]))
+    b = p["book"]
+    try:
+        _move(b)
+    except OSError as exc:
+        raise ValueError("Ordner liess sich nicht verschieben") from exc
+    failed = _drop_items([b["abs_item_id"]] if b["abs_item_id"] else [])
+    c = db.conn()
+    c.execute("BEGIN IMMEDIATE")
+    try:
+        for table in ("integrity", "convert_job", "libsplit_job", "user_progress", "book_search", "book_result"):
+            c.execute(f"DELETE FROM {table} WHERE book_id=?", (book_id,))
+        if p["volume"]:
+            c.execute("UPDATE book SET owned=0, abs_item_id=NULL, rel_path=NULL, size=NULL, num_files=NULL, progress=NULL, finished=0, epub=0,"
+                      " ignored=? WHERE id=?", (_now() if ignore else None, book_id))
+            # War es der letzte Band im Bestand, nähme der nächste Abgleich die ganze Fassung mit; fehlend heisst ausserdem: wird gesucht
+            c.execute("UPDATE edition SET link_source='added' WHERE id=? AND link_source='abs' AND NOT EXISTS"
+                      " (SELECT 1 FROM book WHERE edition_id=edition.id AND owned=1)", (b["edition_id"],))
+            if not ignore:
+                c.execute("UPDATE edition SET monitored=1 WHERE id=? AND monitored IS NULL", (b["edition_id"],))
+        else:
+            c.execute("DELETE FROM watchlist WHERE book_id=? AND kind!='series'", (book_id,))
+            for table in ("toread", "playlist_item", "toread_rec"):
+                c.execute(f"DELETE FROM {table} WHERE kind='book' AND ref_id=?", (book_id,))
+            for table in ("ebook_job", "ebook_search", "book_reject", "book_hide"):
+                c.execute(f"DELETE FROM {table} WHERE book_id=?", (book_id,))
+            c.execute("DELETE FROM book WHERE id=?", (book_id,))
+        c.execute("COMMIT")
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
+    return {"ok": True, "abs_failed": failed}

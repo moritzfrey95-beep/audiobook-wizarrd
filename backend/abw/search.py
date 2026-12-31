@@ -33,7 +33,7 @@ def sources_view() -> list[dict]:
     """Für die Einstellungen: Quellen in Suchreihenfolge mit Name und ob sie eingerichtet sind."""
     names = {**BUILTIN, **{s.key: s.name for s in plugins.sources()}}
     ready = {"usenet": usenet.configured(), "audiobookbay": torrent.configured(), **{s.key: s.configured() for s in plugins.sources()}}
-    return [{"key": k, "name": names[k], "active": ready[k]} for k in source_order()]
+    return [{"key": k, "name": names[k], "active": ready[k] and k not in config.SOURCES_OFF, "off": k in config.SOURCES_OFF} for k in source_order()]
 
 
 def _rank(r: dict) -> tuple:
@@ -45,8 +45,9 @@ def _rank(r: dict) -> tuple:
 
 def can_start() -> bool:
     """Mindestens eine Quelle kann suchen und den Treffer ihrem Client übergeben (Usenet braucht Indexer und Client)."""
-    return ((usenet.configured() and usenet.sab_configured()) or torrent.configured()
-            or any(s.configured() and s.can_start() for s in plugins.sources()))
+    off = config.SOURCES_OFF
+    return (("usenet" not in off and usenet.configured() and usenet.sab_configured()) or ("audiobookbay" not in off and torrent.configured())
+            or any(s.key not in off and s.configured() and s.can_start() for s in plugins.sources()))
 
 ACTIVE = ("queued", "downloading", "arrived", "verified", "review", "imported")
 BLOCKING = ("failed", "rejected")  # diese Releases werden nicht noch einmal angeboten
@@ -253,7 +254,7 @@ def _sure_single(book: dict, siblings: list[str], results: list[dict], blocked: 
 def _sources(book: dict) -> list[dict]:
     """Quellen in Suchreihenfolge; active = wird für diesen Band gefragt (eingerichtet, Erweiterung passt zur Sprache)."""
     return [{"key": x["key"], "name": x["name"],
-             "active": plugins.active_for(plugins.get(x["key"]), book) if x["key"] not in BUILTIN else x["active"]}
+             "active": not x["off"] and plugins.active_for(plugins.get(x["key"]), book) if x["key"] not in BUILTIN else x["active"]}
             for x in sources_view()]
 
 
@@ -352,9 +353,11 @@ def guided(book_id: int, fresh: bool = True, early_stop: bool = False) -> dict:
     # Quellen in der eingestellten Reihenfolge. Usenet und AudioBookBay fallen nur in der Automatik weg, wenn schon
     # ein sicherer Einzelband da ist; Erweiterungen (meist langsame Seiten) immer, sobald irgendetwas Sicheres da ist.
     for key in source_order():
+        if key in config.SOURCES_OFF:
+            continue
         if key == "usenet":
             if not usenet.configured():
-                errors.append("Usenet ist nicht eingerichtet")
+                errors.append(NO_USENET)
                 continue
             if enough and results and enough(results):
                 continue
@@ -414,10 +417,11 @@ class AlreadyRejected(ValueError):
     """Der Treffer wurde schon geladen und verworfen; von Hand darf man ihn trotzdem nochmals laden."""
 
 
-def grab(book_id: int, release: dict, auto: bool = False, upgrade: bool = False, retry: bool = False) -> int:
+def grab(book_id: int, release: dict, auto: bool = False, upgrade: bool = False, retry: bool = False, by_hand: bool = False) -> int:
+    """by_hand: von Hand gewählter Ersatz für ein vorhandenes Buch; ersetzt wird nie automatisch (replaces=2)."""
     book, _ = book_ctx(book_id)
     # Ersatz für ein beschädigtes Buch im Bestand, oder Qualitäts-Upgrade: wird nach der Prüfung mit dem Bestand verglichen
-    damaged = bool(book["owned"]) and (upgrade or integrity.is_damaged(book_id))
+    damaged = bool(book["owned"]) and (upgrade or by_hand or integrity.is_damaged(book_id))
     if book["owned"] and not damaged:
         raise ValueError("Dieses Buch ist schon im Bestand")
     have = db.conn().execute("SELECT o.title, o.sequence, e.name FROM book_twin t JOIN book o ON o.id=t.twin_id LEFT JOIN edition e ON e.id=o.edition_id"
@@ -474,7 +478,7 @@ def grab(book_id: int, release: dict, auto: bool = False, upgrade: bool = False,
         " progress, auto, created, updated, bundle, replaces) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (book_id, source, release.get("indexer"), release["title"], release["guid"], release.get("size"), release.get("score"),
          json.dumps(release.get("reasons") or []), marker, nzo, "queued", 0, int(auto), _now(), _now(),
-         json.dumps(span) if span else None, 1 if damaged else None)).lastrowid
+         json.dumps(span) if span else None, (2 if by_hand and not integrity.is_damaged(book_id) else 1) if damaged else None)).lastrowid
 
 
 def track(progress=lambda msg: None) -> str:
@@ -976,6 +980,9 @@ CANDIDATES = (
 )
 
 
+NO_USENET = "Usenet ist nicht eingerichtet"
+
+
 def _error_wait(prev) -> timedelta:
     """Wartezeit nach einer Suche, die an einem Fehler scheiterte: zuerst eine Stunde, bei jedem weiteren Fehler in Folge
     doppelt so lang, höchstens ein Tag. So fragt ABW eine Quelle, die länger ausfällt, nicht stündlich weiter."""
@@ -1010,6 +1017,7 @@ def auto_run(progress=lambda msg: None) -> str:
         prev = c.execute("SELECT attempts, last_result, last_search, next_search FROM book_search WHERE book_id=?", (b["id"],)).fetchone()
         attempts = prev["attempts"] if prev else 0
         hits = unsure = 0
+        partial = False  # eine Quelle fiel aus, die übrigen brachten nur Unpassendes
         until = None  # Ende einer Indexer-Sperre, falls «keine Treffer» deswegen nicht endgültig ist
         try:
             found = guided(b["id"], early_stop=True)
@@ -1030,6 +1038,7 @@ def auto_run(progress=lambda msg: None) -> str:
                     result = "error"
                 elif found.get("paused"):
                     until = max(p["until"] for p in found["paused"])
+                partial = result == "none" and any(e != NO_USENET for e in found["errors"])
         except Exception:
             result = "error"
         res[result] = res.get(result, 0) + 1
@@ -1038,6 +1047,9 @@ def auto_run(progress=lambda msg: None) -> str:
             nxt = datetime.fromisoformat(until.replace("Z", "+00:00")) + timedelta(minutes=10)
             nxt = min(nxt, datetime.now(timezone.utc) + timedelta(days=WAIT_DAYS[min(attempts, len(WAIT_DAYS) - 1)]))
             tries = attempts
+        elif partial:
+            # Die ausgefallene Quelle könnte den Band haben: morgen wieder, ohne die Wartezeit hochzuzählen
+            nxt, tries = datetime.now(timezone.utc) + timedelta(days=1), attempts
         else:
             wait = _error_wait(prev) if result == "error" else timedelta(hours=1) if result == "skipped" else \
                 timedelta(days=WAIT_DAYS[min(attempts, len(WAIT_DAYS) - 1)])

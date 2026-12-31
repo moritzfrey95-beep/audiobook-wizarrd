@@ -7,6 +7,7 @@ und läuft nur nachts. Ein beschädigtes Buch wird wie ein fehlender Band gesuch
 Ankunftsprüfung, das alte geht in den Papierkorb.
 """
 import json
+import sqlite3
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -234,6 +235,8 @@ def auto(progress=lambda msg: None) -> str:
                 # unverändert seit der letzten Prüfung: nur den Zeitpunkt nachführen
                 c.execute("UPDATE integrity SET checked_at=? WHERE book_id=?", (_now(), b["id"]))
                 continue
+        except sqlite3.OperationalError:
+            continue  # Datenbank gerade belegt: der Zeitpunkt wird beim nächsten Lauf nachgeführt
         except OSError:
             pass
         progress(f"Liest «{b['title']}»")

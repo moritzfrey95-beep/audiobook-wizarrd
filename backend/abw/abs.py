@@ -1,6 +1,7 @@
 """Bestand aus Audiobookshelf lesen (nur lesend)."""
 import json
 import re
+import time
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
@@ -9,9 +10,27 @@ import httpx
 from . import config, db, libraries, library
 
 
+class _Transport(httpx.HTTPTransport):
+    """Bricht die Verbindung mitten in der Antwort ab, wird ein reiner Lesezugriff bis zu zweimal wiederholt. Alles andere
+    nicht: eine Änderung könnte trotz Abbruch angekommen sein."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        for wait in (1, 3, None):
+            try:
+                r = super().handle_request(request)
+                if request.method == "GET" and wait is not None and "json" in r.headers.get("content-type", ""):
+                    r.read()  # Abbruch beim Lesen des Inhalts noch hier bemerken
+                return r
+            except (httpx.ReadError, httpx.RemoteProtocolError):
+                if request.method != "GET" or wait is None:
+                    raise
+                time.sleep(wait)
+        raise AssertionError("unerreichbar")
+
+
 def _client() -> httpx.Client:
     # retries: nur Verbindungsfehler (Anfrage nie angekommen), etwa wenn Audiobookshelf gerade neu startet
-    return httpx.Client(base_url=config.ABS_URL, timeout=60, transport=httpx.HTTPTransport(retries=2),
+    return httpx.Client(base_url=config.ABS_URL, timeout=60, transport=_Transport(retries=2),
                         headers={"Authorization": f"Bearer {config.abs_token()}"})
 
 

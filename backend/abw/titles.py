@@ -72,6 +72,29 @@ def dup_key(title: str | None, series: str | None) -> str:
     return db.norm(t)
 
 
+_PROMO = re.compile(r"\bbook club\b|^\s*read with jenna|^\s*a (?:novel|memoir)\s*$", re.I)
+_VOLUME = r",\s*(?:book|band|volume|vol\.|livre|tome)\s*\d+(?:\.\d+)?"
+_SERIES_NO = re.compile(rf"^\s*(.+?){_VOLUME}\s*$", re.I)
+_SERIES_FIRST = re.compile(rf"^\s*[^:]+?{_VOLUME}\s*(?::|\s[-–]\s)\s*(\S.*)$", re.I)
+
+
+def bare(title: str | None) -> str:
+    """Titel ohne Zusätze in Klammern («(Unabridged)»), ohne Werbezusätze («: Oprah's Book Club», «: A Novel») und ohne
+    Reihenangabe davor oder dahinter («Serie, Book 2 - Titel», «Titel: Serie, Book 2»). Andere Untertitel zählen mit,
+    sonst gelten verschiedene Bände als gleich."""
+    t = re.sub(r"[\[(][^\])]*[\])]", " ", title or "").strip()
+    if m := _SERIES_FIRST.match(t):
+        t = m.group(1).strip()
+    while m := re.match(r"^(.+)(?::| - )\s*([^:]+)$", t):
+        head, tail = m.group(1).strip(), m.group(2)
+        series = _SERIES_NO.match(tail)
+        # «Serie: Serie, Book 2» bliebe sonst als blosser Serienname übrig und träfe jeden Band
+        if not (_PROMO.search(tail) or (series and db.norm(series.group(1)) != db.norm(head))):
+            break
+        t = head
+    return t
+
+
 GENERIC = {"untitled", "ohnetitel", "tba", "tbd", "unbenannt", "sanstitre"}
 
 

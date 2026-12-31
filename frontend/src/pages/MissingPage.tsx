@@ -11,7 +11,7 @@ import { useAdmin, useLangs } from '../session'
 import { t } from '../i18n'
 
 interface Entry {
-  id: number; series_id: number; series: string; lang: string; monitored: boolean; state: 'missing' | 'searching' | 'failed'; group: Group; owned_langs: string[]; title: string; sequence: string | null
+  id: number; series_id: number | null; single?: string; series: string; lang: string; monitored: boolean; state: 'missing' | 'searching' | 'failed'; group: Group; owned_langs: string[]; title: string; sequence: string | null
   release_date: string | null; runtime_min: number | null; narrator: string | null; cover: string | null; author: string; asin: string | null
 }
 
@@ -93,7 +93,7 @@ function MissingAudio({ tabs }: { tabs: ReactNode }) {
             {list.slice(0, shown).map(e => (
               <li key={e.id} className="flex flex-wrap items-center gap-3 p-3">
                 {/* Handy: Titelzeile über die ganze Breite, Knöpfe darunter; ab sm alles in einer Zeile */}
-                <Link to={`/serie/${e.series_id}`} className="flex min-w-0 basis-full items-center gap-3 sm:basis-0 sm:flex-1">
+                <Link to={e.single ? `/einzelbuecher/${encodeURIComponent(e.single)}` : `/serie/${e.series_id}`} className="flex min-w-0 basis-full items-center gap-3 sm:basis-0 sm:flex-1">
                   <Cover src={e.cover} alt="" className="h-14 w-14 shrink-0 rounded-lg opacity-80 saturate-50" />
                   <div className="min-w-0">
                     <p className="flex items-center gap-2 text-xs text-muted"><LangTag lang={e.lang} /><span className="truncate">{e.series}{e.sequence ? t(', Band {{v0}}', { v0: e.sequence }) : ''}</span></p>

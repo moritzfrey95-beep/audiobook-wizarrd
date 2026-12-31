@@ -322,6 +322,20 @@ def series_list(request: Request):
     return Response(gzip.decompress(packed), media_type="application/json", headers=headers)
 
 
+def _without_twins(items: list) -> list:
+    """Einzelbücher ohne die fehlenden, die Audible doppelt führt («The 5 AM Club», «The 5am Club»): gleicher Titel,
+    gleiche Sprache und fast gleiche Laufzeit wie ein anderes Buch des Autors. Bücher im Bestand bleiben immer."""
+    kept: dict[tuple, list] = defaultdict(list)
+    out = []
+    for b, st in sorted(items, key=lambda x: not x[0]["owned"]):
+        same = kept[(b["lang"], db.norm(b["title"]))]
+        if not b["owned"] and any(b["runtime_min"] and o["runtime_min"] and abs(b["runtime_min"] - o["runtime_min"]) <= 2 for o in same):
+            continue
+        same.append(b)
+        out.append((b, st))
+    return sorted(out, key=lambda x: x[0]["title"] or "")
+
+
 def single_groups(user_id: int | None = None, with_books: bool = False) -> dict[str, dict]:
     """Einzelbücher ohne Serie (vorhanden oder hinzugefügt) als eine Karte je Autor, «Autor – Einzelbücher».
     Nur für die Anzeige zusammengestellt, keine Serie in der Datenbank: Abgleich mit Audiobookshelf und
@@ -352,6 +366,7 @@ def single_groups(user_id: int | None = None, with_books: bool = False) -> dict[
         names.setdefault(key, author)
     out = {}
     for key, items in rows.items():
+        items = _without_twins(items)
         owned = [b for b, st in items if b["owned"]]
         states = Counter(st for _, st in items)
         flags = {"single"} | {f for f in ("downloading", "review", "failed", "searching", "upcoming") if states[f]}
@@ -361,7 +376,7 @@ def single_groups(user_id: int | None = None, with_books: bool = False) -> dict[
         for lang in config.CONTENT_LANGS:
             mine = [(b, st) for b, st in items if b["lang"] == lang]
             if mine:
-                langs.append({"lang": lang, "owned": sum(1 for b, _ in mine if b["owned"]), "total": len(mine),
+                langs.append({"lang": lang, "owned": sum(1 for b, _ in mine if b["owned"]), "total": sum(1 for _, st in mine if st != "ignored"),
                               "upcoming": sum(1 for _, st in mine if st == "upcoming")})
         name = f"{names[key]} – Einzelbücher"
         g = {
@@ -372,7 +387,7 @@ def single_groups(user_id: int | None = None, with_books: bool = False) -> dict[
             "next_release": min((b["release_date"] for b, st in items if st == "upcoming" and not open_date(b["release_date"])), default=None),
             "missing": states["missing"] + states["searching"] + states["failed"],
             "hours": round(sum(b["runtime_min"] or 0 for b in owned) / 60),
-            "listened": sum(1 for b in owned if prog.get(b["id"], (0, False))[1]), "owned": len(owned), "total": len(items),
+            "listened": sum(1 for b in owned if prog.get(b["id"], (0, False))[1]), "owned": len(owned), "total": len(items) - states["ignored"],
             "started": sum(1 for b in owned if _started(prog.get(b["id"]))),
             "langs": langs, "titles": [b["title"] for b, _ in items],  # für die Suche der Serienansicht
             "rating": ratings.summary([x for b, _ in items for x in stars_all.get(b["id"], [])], [x for b, _ in items for x in stars_mine.get(b["id"], [])]),
@@ -1567,7 +1582,8 @@ def settings():
         "users": auth.users(),
         "sources": [
             src("abs", "Audiobookshelf", config.abs_token(), "Bestand, Nutzer, Hörfortschritt, Cover"),
-            src("prowlarr", "Usenet (Prowlarr)", usenet.prowlarr_ready(), "Suche nach Hörbüchern und E-Books"),
+            src("prowlarr", "Prowlarr", usenet.prowlarr_ready() or (config.PROWLARR_URL and config.secret("PROWLARR_API_KEY")
+                and (config.TORRENT_INDEXER_IDS or config.EBOOK_TORRENT_INDEXER_IDS)), "Suche nach Hörbüchern und E-Books"),
             *([src("newznab", "Usenet (Newznab)", True, f"{len(config.NEWZNAB_INDEXERS)} Indexer ohne Prowlarr")] if config.NEWZNAB_INDEXERS else []),
             src("usenet", "NZBGet" if config.USENET_CLIENT == "nzbget" else "SABnzbd", usenet.sab_configured(), "Download aus dem Usenet"),
             src("torrent", f"Torrent ({TORRENT_NAMES.get(config.TORRENT_CLIENT, 'qBittorrent')})", torrent.configured(), "Torrent-Suche und Download"),
@@ -1636,12 +1652,13 @@ class Grab(BaseModel):
     score: int | None = None
     reasons: list = []
     retry: bool = False  # schon verworfenen Treffer trotzdem nochmals laden
+    replace: bool = False  # Buch liegt schon im Bestand: neue Fassung laden, ersetzt wird erst auf Knopfdruck
 
 
 @app.post("/api/books/{book_id}/grab")
 def book_grab(book_id: int, body: Grab):
     try:
-        return {"download_id": search.grab(book_id, body.model_dump(exclude={"retry"}), retry=body.retry)}
+        return {"download_id": search.grab(book_id, body.model_dump(exclude={"retry", "replace"}), retry=body.retry, by_hand=body.replace)}
     # X-ABW-Code sagt der Oberfläche, welchen zweiten Schritt sie anbieten kann
     except search.AlreadyRejected as exc:
         raise HTTPException(409, str(exc), headers={"X-ABW-Code": "rejected"})
@@ -2464,7 +2481,7 @@ def ebook_search_source(book_id: int, key: str, final: int = 0):
 @app.post("/api/books/{book_id}/ebook/grab")
 def ebook_grab(book_id: int, body: Grab):
     try:
-        return ebook.grab(book_id, body.model_dump(exclude={"retry"}))
+        return ebook.grab(book_id, body.model_dump(exclude={"retry", "replace"}))
     except (ValueError, LookupError) as exc:
         raise HTTPException(409, str(exc))
     except Exception as exc:
@@ -2745,22 +2762,12 @@ def author_detail(key: str, request: Request):
 
 # ---------- Entdecken, Merkliste, Kalender ----------
 
-_PROMO = re.compile(r"\bbook club\b|^\s*read with jenna|^\s*a (?:novel|memoir)\s*$", re.I)
-_SERIES_NO = re.compile(r"^\s*(.+?),\s*(?:book|band|volume|livre|tome)\s*\d+\s*$", re.I)
-
-
 def _same_title(title: str | None) -> str:
-    """Titel ohne Zusätze in Klammern («(Unabridged)»), ohne Werbezusätze («: Oprah's Book Club», «: A Novel») und ohne
-    angehängte Reihenangabe («: Serie, Book 2»). Andere Untertitel zählen mit, sonst gelten verschiedene Bände als gleich."""
-    t = re.sub(r"[\[(][^\])]*[\])]", " ", title or "").strip()
-    while m := re.match(r"^(.+)(?::| - )\s*([^:]+)$", t):
-        head, tail = m.group(1).strip(), m.group(2)
-        series = _SERIES_NO.match(tail)
-        # «Serie: Serie, Book 2» bliebe sonst als blosser Serienname übrig und träfe jeden Band
-        if not (_PROMO.search(tail) or (series and db.norm(series.group(1)) != db.norm(head))):
-            break
-        t = head
-    return db.norm(t)
+    return db.norm(titles.bare(title))
+
+
+_ONE_VOLUME = re.compile(r"^\d+(?:\.\d+)?$")
+_DRAMA = re.compile(r"dramati[sz]ed|graphic ?audio|full[- ]cast|hörspiel", re.I)
 
 
 def _annotate(items: list[dict], user_id: int | None = None) -> list[dict]:
@@ -2771,9 +2778,23 @@ def _annotate(items: list[dict], user_id: int | None = None) -> list[dict]:
     # Auch eine andere Ausgabe (andere ASIN) zählt: gleicher voller Titel und gleicher Hauptautor in derselben Sprache
     have = {(_same_title(r["title"]), db.norm(abs_mod.primary_author(r["author"])), r["lang"])
             for r in c.execute("SELECT title, author, lang FROM book WHERE owned=1 AND title IS NOT NULL AND author IS NOT NULL")}
+    # … oder dieselbe Bandnummer derselben Audible-Serie: Titel und Autor schreibt Audible je Ausgabe verschieden
+    volumes = {(r["audible_asin"], r["lang"], r["seq"]) for r in c.execute(
+        "SELECT e.audible_asin, e.lang, b.sequence seq FROM book b JOIN edition e ON e.id=b.edition_id"
+        " WHERE b.owned=1 AND e.audible_asin IS NOT NULL AND b.sequence IS NOT NULL") if _ONE_VOLUME.match(r["seq"])}
     linked = {r["audible_asin"]: r["series_id"] for r in c.execute("SELECT audible_asin, series_id FROM edition WHERE audible_asin IS NOT NULL")}
     watch = {r["asin"] for r in c.execute("SELECT asin FROM watchlist")}
-    return [{**i, "in_library": i["asin"] in owned or (_same_title(i.get("title")), db.norm(abs_mod.primary_author(i.get("author") or "")), i.get("lang")) in have,
+
+    def owned_as(i: dict) -> str | None:
+        if i["asin"] in owned:
+            return "same"
+        if (_same_title(i.get("title")), db.norm(abs_mod.primary_author(i.get("author") or "")), i.get("lang")) in have:
+            return "other" if _DRAMA.search(i.get("title") or "") else "same"
+        series = [(i.get("series_asin"), i.get("sequence")), *((a, n) for a, _, n in json.loads(i.get("series_all") or "[]"))]
+        if any(a and _ONE_VOLUME.match(n or "") and (a, i.get("lang"), n) in volumes for a, n in series):
+            return "other" if _DRAMA.search(i.get("title") or "") else "same"
+        return None
+    return [{**i, "in_library": bool(how := owned_as(i)), "other_version": how == "other",
              "series_id": linked.get(i.get("series_asin")),
              "watched": i["asin"] in watch or bool(i.get("series_asin") and i["series_asin"] in watch),
              "heard": i["asin"] in asins or (foryou._head(i.get("title") or ""), db.norm(abs_mod.primary_author(i.get("author") or ""))) in titles}
@@ -2983,6 +3004,31 @@ def gaps_items(kind: str):
 
 class GapFill(BaseModel):
     ids: list[int]
+
+
+@app.get("/api/books/{book_id}/trash-plan")
+def book_trash_plan(book_id: int):
+    """Vorhandenes Buch entfernen: welcher Ordner in den Papierkorb käme und was dagegen spricht."""
+    try:
+        p = series_remove.book_plan(book_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return {k: p[k] for k in ("title", "folder", "size", "volume", "problems")}
+
+
+class BookTrash(BaseModel):
+    ignore: bool = False  # Band einer Serie danach ignorieren statt wieder als fehlend führen
+
+
+@app.post("/api/books/{book_id}/trash")
+def book_trash(book_id: int, body: BookTrash):
+    """Vorhandenes Buch in den Papierkorb der Bibliothek verschieben (nur Administratoren)."""
+    try:
+        return series_remove.remove_book(book_id, body.ignore)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @app.delete("/api/books/{book_id}")
@@ -3916,6 +3962,11 @@ def missing(request: Request):
                                 "title": titles.display(b["title"], e["name"]), "sequence": b["sequence"],
                                 "release_date": b["release_date"], "runtime_min": b["runtime_min"], "narrator": b["narrator"],
                                 "cover": cover_of(b), "author": abs_mod.primary_author(b["author"]), "asin": b["asin"]})
+    # Hinzugefügte Bücher ohne Serie: gesucht werden sie immer
+    for g in single_groups(me(request)["id"], with_books=True).values():
+        out += [{**{k: b[k] for k in ("id", "lang", "state", "title", "sequence", "release_date", "runtime_min", "narrator", "cover", "author", "asin")},
+                 "series_id": None, "single": g["key"], "series": g["name"], "monitored": True, "group": "monitored", "owned_langs": []}
+                for b in g["books"] if b["state"] in ("missing", "searching", "failed")]
     return sorted(out, key=lambda x: x["release_date"] or "", reverse=True)
 
 

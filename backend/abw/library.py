@@ -244,9 +244,13 @@ def finished_authors(progress=lambda msg: None) -> str:
     done = 0
     for i, (a, author, name, lang, user_id) in enumerate(todo, 1):
         progress(f"{i} von {len(todo)}: «{a['series_title']}»")
-        c.execute("INSERT INTO watchlist(asin, lang, title, author, series, cover_url, kind, added_at, user_id, state) VALUES(?,?,?,?,?,?,'series',?,?,'pending')",
-                  (a["series_asin"], lang, a["series_title"], name, a["series_title"], a["cover_url"], _now(), user_id))
+        # Eine Serie mehrerer Autoren steht bei jedem im Katalog; auch jemand anderes kann sie gerade hinzugefügt haben
+        new = c.execute("INSERT INTO watchlist(asin, lang, title, author, series, cover_url, kind, added_at, user_id, state)"
+                        " VALUES(?,?,?,?,?,?,'series',?,?,'pending') ON CONFLICT(asin) DO NOTHING",
+                        (a["series_asin"], lang, a["series_title"], name, a["series_title"], a["cover_url"], _now(), user_id)).rowcount
         c.execute("INSERT OR IGNORE INTO author_auto VALUES(?,?,?,?)", (lang, a["series_asin"], author, _now()))
+        if not new:
+            continue
         try:
             process(a["series_asin"])  # scheitert Audible, holt «Hinzugefügtes aufnehmen» es nach
             done += 1
